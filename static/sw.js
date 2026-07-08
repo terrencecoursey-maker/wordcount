@@ -26,10 +26,11 @@ self.addEventListener('activate', e => {
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
 
-  // API calls and model files always go to network
+  // API calls, model files, and voice routes always go to network
   if (url.pathname.startsWith('/chat') ||
       url.pathname.startsWith('/model/') ||
-      url.pathname.startsWith('/download/')) {
+      url.pathname.startsWith('/download/') ||
+      url.pathname.startsWith('/voice/')) {
     e.respondWith(fetch(e.request));
     return;
   }

@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>AI Voice Studio</title>
+  <meta name="theme-color" content="#1a1a3e" />
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:     #0d0d1a;
+      --panel:  #13132a;
+      --border: #1e1e4a;
+      --accent: #4f6ef7;
+      --red:    #e94560;
+      --green:  #22c55e;
+      --text:   #dde1ff;
+      --muted:  #6670aa;
+      --tab-h:  48px;
+    }
+
+    html, body {
+      height: 100%; width: 100%;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg); color: var(--text);
+      -webkit-tap-highlight-color: transparent;
+    }
+    body { display: flex; flex-direction: column; }
+
+    /* ── Header ── */
+    header {
+      padding: 10px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px;
+      flex-shrink: 0;
+      padding-top: max(10px, env(safe-area-inset-top));
+    }
+    header h1 { font-size: 1rem; font-weight: 600; }
+    .badge {
+      font-size: .7rem; background: var(--accent); color: #fff;
+      padding: 2px 8px; border-radius: 999px;
+    }
+    .nav-link {
+      margin-left: auto; font-size: .78rem; color: var(--muted);
+      text-decoration: none; white-space: nowrap;
+      transition: color .15s;
+    }
+    .nav-link:hover { color: var(--accent); }
+
+    /* ── Main scrollable area ── */
+    main {
+      flex: 1; overflow-y: auto; padding: 0 0 40px;
+    }
+
+    /* ── Tab bar ── */
+    .tab-bar {
+      display: flex;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0; z-index: 10;
+    }
+    .tab-btn {
+      flex: 1; padding: 13px 8px;
+      border: none; background: transparent;
+      color: var(--muted); cursor: pointer;
+      font-size: .83rem; font-weight: 500;
+      position: relative; transition: color .15s;
+    }
+    .tab-btn.active { color: var(--accent); }
+    .tab-btn.active::after {
+      content: '';
+      position: absolute; bottom: 0; left: 20%; right: 20%; height: 2px;
+      background: var(--accent); border-radius: 2px 2px 0 0;
+    }
+
+    /* ── Panels ── */
+    .panel { display: none; padding: 20px 16px; max-width: 680px; margin: 0 auto; }
+    .panel.active { display: block; }
+
+    /* ── Form elements ── */
+    label { display: block; font-size: .8rem; color: var(--muted); margin-bottom: 5px; }
+    textarea, input[type=text], select {
+      width: 100%; background: var(--panel); color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 10px 12px; font-size: .9rem; font-family: inherit;
+      outline: none; transition: border-color .15s;
+    }
+    textarea:focus, input[type=text]:focus, select:focus {
+      border-color: var(--accent);
+    }
+    textarea { resize: vertical; min-height: 110px; line-height: 1.5; }
+    select { cursor: pointer; }
+    select option { background: var(--panel); }
+    .field { margin-bottom: 14px; }
+
+    /* ── Buttons ── */
+    .btn-primary {
+      background: var(--accent); color: #fff;
+      border: none; border-radius: 7px;
+      padding: 10px 22px; font-size: .9rem; font-weight: 600;
+      cursor: pointer; transition: background .12s, opacity .12s;
+      display: inline-flex; align-items: center; gap: 8px;
+    }
+    .btn-primary:hover { background: #3a58e0; }
+    .btn-primary:disabled { opacity: .4; cursor: not-allowed; }
+
+    .btn-ghost {
+      background: transparent; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px;
+      padding: 9px 18px; font-size: .85rem; cursor: pointer;
+      transition: background .12s, border-color .12s;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .btn-ghost:hover { background: var(--border); }
+    .btn-ghost:disabled { opacity: .4; cursor: not-allowed; }
+
+    .btn-danger {
+      background: transparent; color: var(--red);
+      border: 1px solid transparent; border-radius: 5px;
+      padding: 4px 9px; font-size: .78rem; cursor: pointer;
+      transition: background .12s, border-color .12s;
+    }
+    .btn-danger:hover { border-color: var(--red); background: rgba(233,69,96,.1); }
+
+    /* ── Spinner ── */
+    .spinner {
+      width: 14px; height: 14px;
+      border: 2px solid rgba(255,255,255,.3);
+      border-top-color: #fff;
+      border-radius: 50%; animation: spin .7s linear infinite;
+      display: none; flex-shrink: 0;
+    }
+    .spinner.active { display: inline-block; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Result / audio player area ── */
+    .result-box {
+      margin-top: 18px; padding: 14px;
+      background: var(--panel); border: 1px solid var(--border); border-radius: 9px;
+      display: none;
+    }
+    .result-box.visible { display: block; }
+    .result-label {
+      font-size: .75rem; color: var(--muted); margin-bottom: 8px;
+    }
+    audio {
+      width: 100%; margin-bottom: 10px;
+      border-radius: 5px; accent-color: var(--accent);
+    }
+    .result-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    /* ── Error / success notice ── */
+    .notice {
+      padding: 10px 14px; border-radius: 7px;
+      font-size: .85rem; margin-top: 12px; display: none;
+    }
+    .notice.visible { display: block; }
+    .notice.error { background: rgba(233,69,96,.15); border: 1px solid var(--red); color: var(--red); }
+    .notice.ok    { background: rgba(34,197,94,.12); border: 1px solid var(--green); color: var(--green); }
+
+    /* ── Record / upload choice ── */
+    .audio-source {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 9px; padding: 14px;
+      margin-bottom: 14px;
+    }
+    .source-tabs {
+      display: flex; gap: 8px; margin-bottom: 12px;
+    }
+    .source-tab {
+      padding: 5px 14px; border-radius: 5px;
+      border: 1px solid var(--border); background: transparent;
+      color: var(--muted); cursor: pointer; font-size: .82rem;
+      transition: all .15s;
+    }
+    .source-tab.active {
+      background: var(--accent); border-color: var(--accent); color: #fff;
+    }
+
+    .record-controls { display: flex; align-items: center; gap: 10px; }
+    .rec-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--red); display: none; flex-shrink: 0;
+      animation: pulse 1s ease infinite;
+    }
+    .rec-dot.active { display: inline-block; }
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+    .rec-timer { font-size: .82rem; color: var(--muted); min-width: 40px; }
+
+    .preview-wrap { margin-top: 10px; display: none; }
+    .preview-wrap.visible { display: block; }
+    .preview-label { font-size: .75rem; color: var(--muted); margin-bottom: 5px; }
+
+    /* ── Cloned voices list ── */
+    .voice-list { margin-top: 18px; }
+    .voice-list-title {
+      font-size: .8rem; color: var(--muted); margin-bottom: 8px;
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    .voice-item {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 9px 12px;
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 7px; margin-bottom: 6px;
+    }
+    .voice-item-name { font-size: .88rem; }
+    .voice-item-id { font-size: .7rem; color: var(--muted); font-family: monospace; }
+
+    /* ── Divider ── */
+    .divider {
+      border: none; border-top: 1px solid var(--border);
+      margin: 20px 0;
+    }
+
+    /* ── Section heading ── */
+    .section-title {
+      font-size: .92rem; font-weight: 600; margin-bottom: 14px;
+    }
+
+    @media (max-width: 480px) {
+      .panel { padding: 14px 12px; }
+      .result-actions { flex-direction: column; }
+      .btn-primary, .btn-ghost { width: 100%; justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>AI Voice Studio</h1>
+  <span class="badge">ElevenLabs</span>
+  <a href="/" class="nav-link">← 3D Builder</a>
+</header>
+
+<main>
+  <div class="tab-bar">
+    <button class="tab-btn active" onclick="switchTab('tts', this)">Text to Speech</button>
+    <button class="tab-btn" onclick="switchTab('clone', this)">Clone a Voice</button>
+    <button class="tab-btn" onclick="switchTab('convert', this)">Voice Conversion</button>
+  </div>
+
+  <!-- ── Text to Speech ── -->
+  <div id="panel-tts" class="panel active">
+    <p class="section-title">Generate speech from text</p>
+
+    <div class="field">
+      <label for="tts-voice">Voice</label>
+      <select id="tts-voice">
+        <option value="">Loading voices…</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label for="tts-text">Text (max 5 000 characters)</label>
+      <textarea id="tts-text" placeholder="Type what you want spoken…" maxlength="5000"
+        oninput="document.getElementById('tts-char').textContent=this.value.length"></textarea>
+      <div style="text-align:right;font-size:.72rem;color:var(--muted);margin-top:3px">
+        <span id="tts-char">0</span> / 5000
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center">
+      <button class="btn-primary" id="tts-btn" onclick="generateTTS()">
+        <span class="spinner" id="tts-spin"></span>
+        Generate
+      </button>
+    </div>
+
+    <div class="notice" id="tts-notice"></div>
+
+    <div class="result-box" id="tts-result">
+      <div class="result-label">Generated audio</div>
+      <audio id="tts-audio" controls></audio>
+      <div class="result-actions">
+        <a id="tts-dl" href="#" class="btn-ghost" download="speech.mp3">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download MP3
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Clone a Voice ── -->
+  <div id="panel-clone" class="panel">
+    <p class="section-title">Create a custom voice from a sample</p>
+    <p style="font-size:.82rem;color:var(--muted);margin-bottom:16px">
+      Record or upload 20–90 seconds of clear speech. The more expressive and varied the sample, the better the clone.
+    </p>
+
+    <div class="field">
+      <label for="clone-name">Voice name</label>
+      <input type="text" id="clone-name" placeholder="e.g. My Voice" maxlength="80" />
+    </div>
+
+    <div class="audio-source">
+      <div class="source-tabs">
+        <button class="source-tab active" onclick="setSrcTab('clone','record',this)">🎙 Record</button>
+        <button class="source-tab" onclick="setSrcTab('clone','upload',this)">📂 Upload file</button>
+      </div>
+
+      <div id="clone-record-ui">
+        <div class="record-controls">
+          <button class="btn-ghost" id="clone-rec-btn" onclick="toggleRecord('clone')">Start recording</button>
+          <span class="rec-dot" id="clone-rec-dot"></span>
+          <span class="rec-timer" id="clone-rec-timer">0:00</span>
+        </div>
+        <div class="preview-wrap" id="clone-preview-wrap">
+          <div class="preview-label">Preview recording</div>
+          <audio id="clone-preview" controls style="width:100%;margin-top:4px"></audio>
+        </div>
+      </div>
+
+      <div id="clone-upload-ui" style="display:none">
+        <input type="file" id="clone-file" accept="audio/*"
+          onchange="handleFilePreview('clone-file','clone-file-preview','clone-file-preview-wrap')"
+          style="color:var(--text);width:100%" />
+        <div class="preview-wrap" id="clone-file-preview-wrap">
+          <div class="preview-label">Preview</div>
+          <audio id="clone-file-preview" controls style="width:100%;margin-top:4px"></audio>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center">
+      <button class="btn-primary" id="clone-btn" onclick="cloneVoice()">
+        <span class="spinner" id="clone-spin"></span>
+        Clone Voice
+      </button>
+    </div>
+
+    <div class="notice" id="clone-notice"></div>
+
+    <hr class="divider" />
+
+    <!-- Cloned voices list -->
+    <div class="voice-list">
+      <div class="voice-list-title">
+        <span>My Cloned Voices</span>
+        <button class="btn-ghost" onclick="loadVoices()" style="padding:4px 10px;font-size:.75rem">Refresh</button>
+      </div>
+      <div id="cloned-voices-list">
+        <div style="font-size:.82rem;color:var(--muted)">Loading…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Voice Conversion ── -->
+  <div id="panel-convert" class="panel">
+    <p class="section-title">Convert your voice into another voice</p>
+    <p style="font-size:.82rem;color:var(--muted);margin-bottom:16px">
+      Record or upload yourself speaking, then choose a target voice. The output will sound like the target performing your speech.
+    </p>
+
+    <div class="field">
+      <label for="conv-voice">Target voice</label>
+      <select id="conv-voice">
+        <option value="">Loading voices…</option>
+      </select>
+    </div>
+
+    <div class="audio-source">
+      <div class="source-tabs">
+        <button class="source-tab active" onclick="setSrcTab('conv','record',this)">🎙 Record</button>
+        <button class="source-tab" onclick="setSrcTab('conv','upload',this)">📂 Upload file</button>
+      </div>
+
+      <div id="conv-record-ui">
+        <div class="record-controls">
+          <button class="btn-ghost" id="conv-rec-btn" onclick="toggleRecord('conv')">Start recording</button>
+          <span class="rec-dot" id="conv-rec-dot"></span>
+          <span class="rec-timer" id="conv-rec-timer">0:00</span>
+        </div>
+        <div class="preview-wrap" id="conv-preview-wrap">
+          <div class="preview-label">Preview recording</div>
+          <audio id="conv-preview" controls style="width:100%;margin-top:4px"></audio>
+        </div>
+      </div>
+
+      <div id="conv-upload-ui" style="display:none">
+        <input type="file" id="conv-file" accept="audio/*"
+          onchange="handleFilePreview('conv-file','conv-file-preview','conv-file-preview-wrap')"
+          style="color:var(--text);width:100%" />
+        <div class="preview-wrap" id="conv-file-preview-wrap">
+          <div class="preview-label">Preview</div>
+          <audio id="conv-file-preview" controls style="width:100%;margin-top:4px"></audio>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;gap:10px;align-items:center">
+      <button class="btn-primary" id="conv-btn" onclick="convertVoice()">
+        <span class="spinner" id="conv-spin"></span>
+        Convert
+      </button>
+    </div>
+
+    <div class="notice" id="conv-notice"></div>
+
+    <div class="result-box" id="conv-result">
+      <div class="result-label">Converted audio</div>
+      <audio id="conv-audio" controls></audio>
+      <div class="result-actions">
+        <a id="conv-dl" href="#" class="btn-ghost" download="converted.mp3">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Download MP3
+        </a>
+      </div>
+    </div>
+  </div>
+</main>
+
+<script>
+// ── State ───────────────────────────────────────────────────────────────────
+let allVoices = [];
+
+// Per-recorder state keyed by prefix ('clone' | 'conv')
+const recState = {};
+
+// ── Tab switching ────────────────────────────────────────────────────────────
+function switchTab(id, btn) {
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+  document.getElementById('panel-' + id).classList.add('active');
+  btn.classList.add('active');
+}
+
+// ── Source-mode switching (record / upload) ───────────────────────────────────
+function setSrcTab(prefix, mode, btn) {
+  const tabs = btn.closest('.source-tabs').querySelectorAll('.source-tab');
+  tabs.forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  document.getElementById(prefix + '-record-ui').style.display = mode === 'record' ? '' : 'none';
+  document.getElementById(prefix + '-upload-ui').style.display  = mode === 'upload'  ? '' : 'none';
+}
+
+// ── Voice list ───────────────────────────────────────────────────────────────
+async function loadVoices() {
+  try {
+    const r = await fetch('/voice/voices');
+    const d = await r.json();
+    if (!d.success) { console.warn('Voices error:', d.error); return; }
+    allVoices = d.voices;
+    populateSelects();
+    renderClonedList();
+  } catch (e) { console.error('Failed to load voices', e); }
+}
+
+function populateSelects() {
+  const stock  = allVoices.filter(v => v.category !== 'cloned');
+  const cloned = allVoices.filter(v => v.category === 'cloned');
+
+  [['tts-voice', true], ['conv-voice', true]].forEach(([id]) => {
+    const sel = document.getElementById(id);
+    sel.innerHTML = '';
+    const addGroup = (label, voices) => {
+      if (!voices.length) return;
+      const grp = document.createElement('optgroup');
+      grp.label = label;
+      voices.forEach(v => {
+        const opt = document.createElement('option');
+        opt.value = v.voice_id;
+        opt.textContent = v.name;
+        grp.appendChild(opt);
+      });
+      sel.appendChild(grp);
+    };
+    addGroup('Stock Voices', stock);
+    addGroup('My Cloned Voices', cloned);
+    if (!allVoices.length) {
+      sel.innerHTML = '<option value="">No voices found</option>';
+    }
+  });
+}
+
+function renderClonedList() {
+  const container = document.getElementById('cloned-voices-list');
+  const cloned = allVoices.filter(v => v.category === 'cloned');
+  if (!cloned.length) {
+    container.innerHTML = '<div style="font-size:.82rem;color:var(--muted)">No cloned voices yet.</div>';
+    return;
+  }
+  container.innerHTML = cloned.map(v => `
+    <div class="voice-item" id="vi-${v.voice_id}">
+      <div>
+        <div class="voice-item-name">${esc(v.name)}</div>
+        <div class="voice-item-id">${esc(v.voice_id)}</div>
+      </div>
+      <button class="btn-danger" onclick="deleteVoice('${esc(v.voice_id)}')">Delete</button>
+    </div>
+  `).join('');
+}
+
+async function deleteVoice(voiceId) {
+  if (!confirm('Delete this voice? This cannot be undone.')) return;
+  try {
+    const r = await fetch(`/voice/voices/${encodeURIComponent(voiceId)}`, { method: 'DELETE' });
+    const d = await r.json();
+    if (d.success) {
+      allVoices = allVoices.filter(v => v.voice_id !== voiceId);
+      populateSelects();
+      renderClonedList();
+    } else {
+      alert('Error: ' + d.error);
+    }
+  } catch (e) { alert('Request failed: ' + e); }
+}
+
+// ── TTS ──────────────────────────────────────────────────────────────────────
+async function generateTTS() {
+  const text    = document.getElementById('tts-text').value.trim();
+  const voiceId = document.getElementById('tts-voice').value;
+  const btn     = document.getElementById('tts-btn');
+  const spin    = document.getElementById('tts-spin');
+  const notice  = document.getElementById('tts-notice');
+  const result  = document.getElementById('tts-result');
+
+  notice.className = 'notice'; result.className = 'result-box';
+
+  if (!text)    return showNotice(notice, 'error', 'Please enter some text.');
+  if (!voiceId) return showNotice(notice, 'error', 'Please select a voice.');
+
+  btn.disabled = true; spin.classList.add('active');
+  try {
+    const r = await fetch('/voice/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice_id: voiceId }),
+    });
+    const d = await r.json();
+    if (!d.success) return showNotice(notice, 'error', d.error);
+
+    const audio = document.getElementById('tts-audio');
+    const dl    = document.getElementById('tts-dl');
+    audio.src = d.audio_url + '?t=' + Date.now();
+    dl.href   = '/voice/download/' + d.audio_id;
+    result.classList.add('visible');
+    audio.play().catch(() => {});
+  } catch (e) {
+    showNotice(notice, 'error', 'Request failed: ' + e);
+  } finally {
+    btn.disabled = false; spin.classList.remove('active');
+  }
+}
+
+// ── Voice cloning ─────────────────────────────────────────────────────────────
+async function cloneVoice() {
+  const name   = document.getElementById('clone-name').value.trim();
+  const btn    = document.getElementById('clone-btn');
+  const spin   = document.getElementById('clone-spin');
+  const notice = document.getElementById('clone-notice');
+
+  notice.className = 'notice';
+  if (!name) return showNotice(notice, 'error', 'Please enter a voice name.');
+
+  const { blob, mode } = getAudioBlob('clone');
+  if (!blob) return showNotice(notice, 'error',
+    mode === 'record' ? 'Please record a sample first.' : 'Please select an audio file.');
+
+  const fd = new FormData();
+  fd.append('name', name);
+  fd.append('audio', blob, blob.name || 'sample.webm');
+
+  btn.disabled = true; spin.classList.add('active');
+  try {
+    const r = await fetch('/voice/clone', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!d.success) return showNotice(notice, 'error', d.error);
+    showNotice(notice, 'ok', `Voice "${d.name}" cloned! Voice ID: ${d.voice_id}`);
+    await loadVoices();
+  } catch (e) {
+    showNotice(notice, 'error', 'Request failed: ' + e);
+  } finally {
+    btn.disabled = false; spin.classList.remove('active');
+  }
+}
+
+// ── Voice conversion ──────────────────────────────────────────────────────────
+async function convertVoice() {
+  const voiceId = document.getElementById('conv-voice').value;
+  const btn     = document.getElementById('conv-btn');
+  const spin    = document.getElementById('conv-spin');
+  const notice  = document.getElementById('conv-notice');
+  const result  = document.getElementById('conv-result');
+
+  notice.className = 'notice'; result.className = 'result-box';
+  if (!voiceId) return showNotice(notice, 'error', 'Please select a target voice.');
+
+  const { blob, mode } = getAudioBlob('conv');
+  if (!blob) return showNotice(notice, 'error',
+    mode === 'record' ? 'Please record a source clip first.' : 'Please select an audio file.');
+
+  const fd = new FormData();
+  fd.append('voice_id', voiceId);
+  fd.append('audio', blob, blob.name || 'source.webm');
+
+  btn.disabled = true; spin.classList.add('active');
+  try {
+    const r = await fetch('/voice/speech-to-speech', { method: 'POST', body: fd });
+    const d = await r.json();
+    if (!d.success) return showNotice(notice, 'error', d.error);
+
+    const audio = document.getElementById('conv-audio');
+    const dl    = document.getElementById('conv-dl');
+    audio.src = d.audio_url + '?t=' + Date.now();
+    dl.href   = '/voice/download/' + d.audio_id;
+    result.classList.add('visible');
+    audio.play().catch(() => {});
+  } catch (e) {
+    showNotice(notice, 'error', 'Request failed: ' + e);
+  } finally {
+    btn.disabled = false; spin.classList.remove('active');
+  }
+}
+
+// ── Audio recording ───────────────────────────────────────────────────────────
+const MAX_REC_SECS = 90;
+
+function toggleRecord(prefix) {
+  const st = recState[prefix] || (recState[prefix] = {});
+  if (st.recording) {
+    stopRecord(prefix);
+  } else {
+    startRecord(prefix);
+  }
+}
+
+async function startRecord(prefix) {
+  const st = recState[prefix] || (recState[prefix] = {});
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mr = new MediaRecorder(stream);
+    st.chunks = [];
+    mr.ondataavailable = e => { if (e.data.size) st.chunks.push(e.data); };
+    mr.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(st.chunks, { type: mr.mimeType || 'audio/webm' });
+      st.blob = blob;
+      const url = URL.createObjectURL(blob);
+      const preview = document.getElementById(prefix + '-preview');
+      preview.src = url;
+      document.getElementById(prefix + '-preview-wrap').classList.add('visible');
+      stopTimer(prefix);
+      document.getElementById(prefix + '-rec-btn').textContent = 'Re-record';
+      document.getElementById(prefix + '-rec-dot').classList.remove('active');
+    };
+    mr.start(250);
+    st.mediaRecorder = mr;
+    st.recording = true;
+
+    document.getElementById(prefix + '-rec-btn').textContent = 'Stop recording';
+    document.getElementById(prefix + '-rec-dot').classList.add('active');
+    document.getElementById(prefix + '-preview-wrap').classList.remove('visible');
+    startTimer(prefix);
+
+    st.autoStop = setTimeout(() => stopRecord(prefix), MAX_REC_SECS * 1000);
+  } catch (e) {
+    alert('Microphone access denied or unavailable: ' + e.message);
+  }
+}
+
+function stopRecord(prefix) {
+  const st = recState[prefix];
+  if (!st || !st.recording) return;
+  clearTimeout(st.autoStop);
+  st.mediaRecorder.stop();
+  st.recording = false;
+}
+
+function startTimer(prefix) {
+  const st = recState[prefix];
+  st.startTime = Date.now();
+  st.timerInterval = setInterval(() => {
+    const secs = Math.floor((Date.now() - st.startTime) / 1000);
+    const m = Math.floor(secs / 60), s = secs % 60;
+    document.getElementById(prefix + '-rec-timer').textContent =
+      m + ':' + String(s).padStart(2, '0');
+  }, 500);
+}
+
+function stopTimer(prefix) {
+  const st = recState[prefix];
+  if (st && st.timerInterval) clearInterval(st.timerInterval);
+}
+
+// ── Get audio blob from current active source tab ─────────────────────────────
+function getAudioBlob(prefix) {
+  const uploadUi = document.getElementById(prefix + '-upload-ui');
+  const mode = uploadUi.style.display === 'none' ? 'record' : 'upload';
+  if (mode === 'record') {
+    const st = recState[prefix];
+    return { blob: st && st.blob || null, mode };
+  } else {
+    const input = document.getElementById(prefix + '-file');
+    const file = input && input.files[0];
+    return { blob: file || null, mode };
+  }
+}
+
+// ── File preview helper ───────────────────────────────────────────────────────
+function handleFilePreview(inputId, audioId, wrapId) {
+  const input = document.getElementById(inputId);
+  const file = input.files[0];
+  if (!file) return;
+  const audio = document.getElementById(audioId);
+  audio.src = URL.createObjectURL(file);
+  document.getElementById(wrapId).classList.add('visible');
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function showNotice(el, type, msg) {
+  el.className = 'notice visible ' + type;
+  el.textContent = msg;
+}
+
+function esc(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+// ── Init ─────────────────────────────────────────────────────────────────────
+loadVoices();
+</script>
+</body>
+</html>

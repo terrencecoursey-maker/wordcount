@@ -3,7 +3,10 @@
 .pytest_cache/
 .env
 models/
+voices/
 *.stl
 *.3mf
 *.step
 *.dxf
+*.mp3
+*.wav
