@@ -1,16 +1,23 @@
 import os
+import re as _re
 import uuid
 import datetime
 import threading
+from io import BytesIO
 import cadquery as cq
 from cadquery import exporters
 from flask import Flask, request, jsonify, render_template, send_file
+from werkzeug.utils import secure_filename
 import anthropic
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 25 * 1024 * 1024  # 25 MB upload cap
 
 MODELS_DIR = os.path.join(os.path.dirname(__file__), "models")
 os.makedirs(MODELS_DIR, exist_ok=True)
+
+VOICES_DIR = os.path.join(os.path.dirname(__file__), "voices")
+os.makedirs(VOICES_DIR, exist_ok=True)
 
 def _make_client() -> anthropic.Anthropic:
     if api_key := os.environ.get("ANTHROPIC_API_KEY"):
@@ -313,6 +320,231 @@ def download(model_id: str, fmt: str):
     return send_file(path, as_attachment=True,
                      download_name=f"model.{fmt}",
                      mimetype=_MIME[fmt])
+
+
+# ── Voice Generator / Cloner (ElevenLabs) ─────────────────────────────────────
+
+_UUID_RE = _re.compile(
+    r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+)
+_ALLOWED_AUDIO_TYPES = {
+    "audio/wav", "audio/mpeg", "audio/mp3", "audio/mp4",
+    "audio/webm", "audio/ogg", "audio/x-m4a",
+}
+_AUDIO_MAX_BYTES = 25 * 1024 * 1024
+
+_eleven_client = None
+_eleven_lock = threading.Lock()
+
+
+def _get_eleven_client():
+    global _eleven_client
+    if _eleven_client is not None:
+        return _eleven_client
+    with _eleven_lock:
+        if _eleven_client is not None:
+            return _eleven_client
+        api_key = os.environ.get("ELEVENLABS_API_KEY")
+        if not api_key:
+            raise RuntimeError(
+                "Voice features unavailable: set ELEVENLABS_API_KEY to enable them."
+            )
+        from elevenlabs import ElevenLabs  # imported lazily so missing pkg doesn't crash startup
+        _eleven_client = ElevenLabs(api_key=api_key)
+        return _eleven_client
+
+
+def _eleven_error(exc):
+    """Map an ElevenLabs SDK exception to (message, http_status)."""
+    code = getattr(exc, "status_code", None)
+    if code in (401, 403):
+        return "Invalid ElevenLabs API key.", 401
+    if code == 429:
+        return "Rate limit or quota exceeded — try again later.", 429
+    if code == 422:
+        body = getattr(exc, "body", None)
+        return f"Audio validation failed: {body or exc}", 422
+    return f"Voice service error: {exc}", 500
+
+
+def _validate_audio_upload(field="audio"):
+    """Return (bytes, content_type, safe_filename) or raise ValueError."""
+    f = request.files.get(field)
+    if not f:
+        raise ValueError("No audio file provided.")
+    content_type = (f.content_type or "").split(";")[0].strip().lower()
+    if content_type not in _ALLOWED_AUDIO_TYPES:
+        raise ValueError(
+            f"Unsupported file type '{content_type}'. Use WAV, MP3, MP4, WebM, or OGG."
+        )
+    data = f.read()
+    if len(data) > _AUDIO_MAX_BYTES:
+        raise ValueError("Audio file too large (max 25 MB).")
+    return data, content_type, secure_filename(f.filename or "audio")
+
+
+@app.route("/voice")
+def voice_index():
+    return render_template("voice.html")
+
+
+@app.route("/voice/voices")
+def voice_list():
+    try:
+        eleven = _get_eleven_client()
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+    try:
+        resp = eleven.voices.get_all()
+        voices = [
+            {
+                "voice_id": v.voice_id,
+                "name": v.name,
+                "category": v.category or "premade",
+                "preview_url": getattr(v, "preview_url", None),
+            }
+            for v in resp.voices
+        ]
+        return jsonify({"success": True, "voices": voices})
+    except Exception as exc:
+        msg, status = _eleven_error(exc)
+        return jsonify({"success": False, "error": msg}), status
+
+
+@app.route("/voice/tts", methods=["POST"])
+def voice_tts():
+    try:
+        eleven = _get_eleven_client()
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+
+    data = request.get_json(force=True)
+    text = (data.get("text") or "").strip()
+    voice_id = (data.get("voice_id") or "").strip()
+    model_id = data.get("model_id") or "eleven_multilingual_v2"
+
+    if not text:
+        return jsonify({"success": False, "error": "Text is required."}), 400
+    if len(text) > 5000:
+        return jsonify({"success": False, "error": "Text exceeds 5 000-character limit."}), 400
+    if not voice_id:
+        return jsonify({"success": False, "error": "Voice ID is required."}), 400
+
+    try:
+        chunks = eleven.text_to_speech.convert(
+            voice_id=voice_id, text=text, model_id=model_id
+        )
+        audio_id = str(uuid.uuid4())
+        path = os.path.join(VOICES_DIR, f"{audio_id}.mp3")
+        with open(path, "wb") as fh:
+            for chunk in chunks:
+                fh.write(chunk)
+        return jsonify({
+            "success": True,
+            "audio_id": audio_id,
+            "audio_url": f"/voice/audio/{audio_id}.mp3",
+        })
+    except Exception as exc:
+        msg, status = _eleven_error(exc)
+        return jsonify({"success": False, "error": msg}), status
+
+
+@app.route("/voice/clone", methods=["POST"])
+def voice_clone():
+    try:
+        eleven = _get_eleven_client()
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+
+    name = (request.form.get("name") or "").strip()
+    if not name:
+        return jsonify({"success": False, "error": "Voice name is required."}), 400
+
+    try:
+        audio_data, content_type, filename = _validate_audio_upload()
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+    try:
+        voice = eleven.voices.ivc.create(
+            name=name,
+            files=[(filename, BytesIO(audio_data), content_type)],
+        )
+        return jsonify({"success": True, "voice_id": voice.voice_id, "name": voice.name})
+    except Exception as exc:
+        msg, status = _eleven_error(exc)
+        return jsonify({"success": False, "error": msg}), status
+
+
+@app.route("/voice/speech-to-speech", methods=["POST"])
+def voice_sts():
+    try:
+        eleven = _get_eleven_client()
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+
+    voice_id = (request.form.get("voice_id") or "").strip()
+    if not voice_id:
+        return jsonify({"success": False, "error": "Target voice ID is required."}), 400
+
+    try:
+        audio_data, _ct, _fn = _validate_audio_upload()
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
+
+    try:
+        chunks = eleven.speech_to_speech.convert(
+            voice_id=voice_id,
+            audio=BytesIO(audio_data),
+            model_id="eleven_multilingual_sts_v2",
+        )
+        audio_id = str(uuid.uuid4())
+        path = os.path.join(VOICES_DIR, f"{audio_id}.mp3")
+        with open(path, "wb") as fh:
+            for chunk in chunks:
+                fh.write(chunk)
+        return jsonify({
+            "success": True,
+            "audio_id": audio_id,
+            "audio_url": f"/voice/audio/{audio_id}.mp3",
+        })
+    except Exception as exc:
+        msg, status = _eleven_error(exc)
+        return jsonify({"success": False, "error": msg}), status
+
+
+@app.route("/voice/audio/<audio_id>.mp3")
+def serve_audio(audio_id):
+    if not _UUID_RE.match(audio_id):
+        return "invalid id", 400
+    path = os.path.join(VOICES_DIR, f"{audio_id}.mp3")
+    if not os.path.exists(path):
+        return "not found", 404
+    return send_file(path, mimetype="audio/mpeg")
+
+
+@app.route("/voice/download/<audio_id>")
+def download_audio(audio_id):
+    if not _UUID_RE.match(audio_id):
+        return "invalid id", 400
+    path = os.path.join(VOICES_DIR, f"{audio_id}.mp3")
+    if not os.path.exists(path):
+        return "not found", 404
+    return send_file(path, as_attachment=True, download_name="voice.mp3", mimetype="audio/mpeg")
+
+
+@app.route("/voice/voices/<voice_id>", methods=["DELETE"])
+def delete_voice(voice_id):
+    try:
+        eleven = _get_eleven_client()
+    except RuntimeError as e:
+        return jsonify({"success": False, "error": str(e)}), 503
+    try:
+        eleven.voices.delete(voice_id)
+        return jsonify({"success": True})
+    except Exception as exc:
+        msg, status = _eleven_error(exc)
+        return jsonify({"success": False, "error": msg}), status
 
 
 if __name__ == "__main__":

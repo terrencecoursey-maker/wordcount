@@ -1,6 +1,9 @@
-# AI 3D Model Builder
+# AI 3D Model Builder + Voice Studio
 
-A web app that uses Claude AI and CadQuery to generate editable 3D models from natural language descriptions, with export to STL and 3MF (ready for 3D printing or CAD import).
+Two tools in one app:
+
+- **AI 3D Model Builder** (`/`) — generate editable 3D models from natural language, rendered live with Three.js, exportable as STL/3MF/STEP/GLB.
+- **AI Voice Studio** (`/voice`) — text-to-speech, voice cloning, and speech-to-speech (voice conversion) powered by ElevenLabs.
 
 ## How it works
 
@@ -18,15 +21,18 @@ CadQuery is an open-source parametric CAD library built on OpenCASCADE — no Au
 # 1. Clone and install dependencies
 pip install -r requirements.txt
 
-# 2. Set your Anthropic API key
+# 2. Set your API keys
 cp .env.example .env
-# edit .env and add your key
+# ANTHROPIC_API_KEY  — required for the 3D builder
+# ELEVENLABS_API_KEY — required for the Voice Studio (optional if you only use 3D)
 
 # 3. Start the server
-ANTHROPIC_API_KEY=sk-ant-... python app.py
+ANTHROPIC_API_KEY=sk-ant-... ELEVENLABS_API_KEY=sk_... python app.py
 ```
 
 Then open http://localhost:5000 in your browser.
+- 3D Model Builder → http://localhost:5000/
+- Voice Studio → http://localhost:5000/voice
 
 ## Deploy to Railway
 
@@ -35,6 +41,7 @@ npm install -g @railway/cli   # if you don't have it
 railway login
 railway init                  # or: railway link, if the project already exists
 railway variables --set ANTHROPIC_API_KEY=sk-ant-...
+railway variables --set ELEVENLABS_API_KEY=sk_...
 railway up
 ```
 
@@ -48,7 +55,10 @@ generated `*.up.railway.app` URL on your phone and use "Add to Home Screen".
 
 ```bash
 docker build -t ai3d-builder .
-docker run -p 5000:5000 -e ANTHROPIC_API_KEY=sk-ant-... ai3d-builder
+docker run -p 5000:5000 \
+  -e ANTHROPIC_API_KEY=sk-ant-... \
+  -e ELEVENLABS_API_KEY=sk_... \
+  ai3d-builder
 ```
 
 This runs the app behind gunicorn. Deploy the image to any Docker-capable
@@ -68,12 +78,35 @@ Follow-up refinements work too: *"Make the hole bigger"*, *"Add a chamfer to the
 
 | Layer | Library |
 |-------|---------|
-| AI | [Anthropic Claude](https://anthropic.com) (claude-opus-4-8) |
+| 3D AI | [Anthropic Claude](https://anthropic.com) (claude-opus-4-8) |
+| Voice AI | [ElevenLabs](https://elevenlabs.io) (TTS, IVC, STS) |
 | CAD engine | [CadQuery 2.x](https://cadquery.readthedocs.io/) / OpenCASCADE |
 | 3MF conversion | [trimesh](https://trimesh.org/) |
 | Web server | Flask |
 | 3D preview | Three.js (STL Loader) |
 
-## Security note
+## Voice Studio routes
 
-This app executes AI-generated Python code in a restricted sandbox (limited builtins, CadQuery only). It is intended for personal/local use. Do not expose it to the public internet without additional hardening.
+| Method | Path | Description |
+|--------|------|-------------|
+| GET | `/voice` | Voice Studio UI |
+| GET | `/voice/voices` | List all available voices |
+| POST | `/voice/tts` | Text → speech (JSON: `{text, voice_id}`) |
+| POST | `/voice/clone` | Upload sample → clone voice (multipart: `{name, audio}`) |
+| POST | `/voice/speech-to-speech` | Convert speech to another voice (multipart: `{voice_id, audio}`) |
+| GET | `/voice/audio/<id>.mp3` | Stream generated audio |
+| GET | `/voice/download/<id>` | Download generated audio |
+| DELETE | `/voice/voices/<id>` | Delete a cloned voice |
+
+## Running tests
+
+```bash
+pip install pytest
+pytest test_app.py -v
+```
+
+## Security notes
+
+- The 3D builder executes AI-generated Python code in a restricted sandbox (limited builtins, CadQuery only).
+- The Voice Studio validates uploaded audio type and size before forwarding to ElevenLabs; API keys never reach the browser.
+- Both tools are intended for personal/local use. Do not expose to the public internet without additional hardening.

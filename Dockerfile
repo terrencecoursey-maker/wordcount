@@ -18,7 +18,7 @@ COPY app.py .
 COPY templates/ templates/
 COPY static/ static/
 
-RUN mkdir -p models
+RUN mkdir -p models voices
 
 ENV PORT=5000
 EXPOSE 5000
